@@ -1,69 +1,93 @@
-import Image from "next/image";
+import { Suspense } from "react";
+import { redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import { signOut } from "./login/actions";
+import { AddHoldingForm } from "./add-holding-form";
+import { HoldingCard } from "./holding-card";
+import type { Holding } from "./types";
+
+// Web-search-backed analyses can take a minute or two.
+export const maxDuration = 300;
+
+const usd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+});
 
 export default function Home() {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    <main className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-10">
+      <Suspense fallback={<p className="text-sm text-zinc-500">Loading your portfolio…</p>}>
+        <Portfolio />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Portfolio() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+
+  const { data, error } = await supabase
+    .from("holdings")
+    .select(
+      "id, ticker, amount_usd, analyses(recommendation, confidence, summary, bull_case, bear_case, report, created_at)",
+    )
+    .order("amount_usd", { ascending: false })
+    .order("created_at", { referencedTable: "analyses", ascending: false })
+    .limit(1, { referencedTable: "analyses" });
+
+  const holdings = (data ?? []) as Holding[];
+  const total = holdings.reduce((sum, h) => sum + Number(h.amount_usd), 0);
+
+  return (
+    <>
+      <header className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Stox</h1>
+          <p className="text-sm text-zinc-500">{user.email}</p>
+        </div>
+        <form action={signOut}>
+          <button className="btn-ghost">Sign out</button>
+        </form>
+      </header>
+
+      <section className="card flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm text-zinc-500">Portfolio value</p>
+          <p className="text-3xl font-semibold tabular-nums">{usd.format(total)}</p>
+          <p className="text-sm text-zinc-500">
+            {holdings.length} position{holdings.length === 1 ? "" : "s"}
           </p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+        <AddHoldingForm />
+      </section>
+
+      {error && <p className="text-sm text-red-600">{error.message}</p>}
+
+      {holdings.length === 0 ? (
+        <p className="py-10 text-center text-sm text-zinc-500">
+          Add your first position above, then ask the AI whether it&apos;s a buy or a hold.
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-4">
+          {holdings.map((h) => (
+            <li key={h.id}>
+              <HoldingCard
+                holding={h}
+                share={total > 0 ? Number(h.amount_usd) / total : 0}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <p className="text-center text-xs text-zinc-400">
+        AI analysis is for information only and is not financial advice.
+      </p>
+    </>
   );
 }
